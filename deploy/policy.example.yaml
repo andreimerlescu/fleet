@@ -1,0 +1,17 @@
+# Example security command policy for `fleet exec --policy`.
+# Deny patterns always take precedence over allow patterns.
+# Unknown YAML keys fail closed.
+
+allow_patterns:
+  - '^sudo (date|ls)(\s|$)'
+  - '^docker (ps|stats --no-stream|info)(\s|$)'
+  - '^uptime$'
+  - '^uname -a$'
+
+deny_patterns:
+  - 'rm\s+-rf\s+/'
+  - 'mkfs\.'
+  - 'dd\s+if='
+  - ':\(\)\s*\{'
+  - 'curl\s+.*\|\s*(sh|bash)'
+  - 'wget\s+.*\|\s*(sh|bash)'

@@ -1,0 +1,118 @@
+name: Release & Publish Homebrew Cask
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or commit SHA to release"
+        required: true
+        default: "master"
+        type: string
+      dry_run:
+        description: "Build snapshot archives locally without publishing release or updating Homebrew tap"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Pre-Release Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify build, vet, race tests, and docrefs
+        shell: bash
+        run: |
+          set -euo pipefail
+          go mod verify
+          go vet ./...
+          go test -race -count=1 ./...
+          go run ./cmd/docrefs check ./...
+
+      - name: Install GoReleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          install-only: true
+
+      - name: Validate GoReleaser configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          goreleaser check -f distribution/.goreleaser.yaml
+
+  release:
+    name: GoReleaser & Homebrew Tap
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Checkout source with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Validate VERSION file and prepare tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          RELEASE_VERSION="$(tr -d '[:space:]' < VERSION)"
+          if [[ ! "${RELEASE_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]; then
+            echo "Invalid VERSION format: ${RELEASE_VERSION}" >&2
+            exit 1
+          fi
+          echo "RELEASE_VERSION=${RELEASE_VERSION}" >> "${GITHUB_ENV}"
+          if [[ "${DRY_RUN}" != "true" ]]; then
+            if ! git rev-parse -q --verify "refs/tags/${RELEASE_VERSION}" >/dev/null; then
+              git config user.name "fleet-release-bot"
+              git config user.email "noreply@users.noreply.github.com"
+              git tag -a "${RELEASE_VERSION}" -m "Release ${RELEASE_VERSION}"
+              git push origin "refs/tags/${RELEASE_VERSION}"
+            fi
+          fi
+
+      - name: Run GoReleaser (snapshot dry-run)
+        if: inputs.dry_run == true
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --config distribution/.goreleaser.yaml --snapshot --clean
+
+      - name: Run GoReleaser (publish release & Homebrew cask)
+        if: inputs.dry_run == false
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --config distribution/.goreleaser.yaml --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

@@ -1,179 +1,122 @@
-# Extra SSH Bash
+# `fleet`
 
-This project is primarily a bash utility, however it includes a Go and Terraform component to compliment its intended functionality. Currently, the bash utility is not yet implemented, however the concurrent executor offered by the [exec-multi-remote-ssh-bash-cmd](/cmd/main.go) package gives you easy ability to manage a cluster of servers that were created with Terraform.
+**Concurrent SSH execution, host-key verification, SHA-256 file distribution, and zero-index IaC host discovery in a zero-dependency Go CLI that offloads transport to your host OpenSSH.**
 
-## Tutorial: Create a Cluster of Docker hosts on EC2 using Terraform using the GitLab Terraform State Management
+---
 
-To use this application with a Docker Cluster, you'll need to get a few things done first: 
+## Why `fleet`?
 
-0. Clone the repository:
+- **Zero external Go dependencies:** Built solely on the Go 1.26.12 standard library. Network SSH/SFTP operations offload directly to your host `ssh`, `sftp`, and `ssh-keyscan` binaries via minimal, isolated subprocess environments.
+- **Stateless `~/.ssh/.fleet.<name>` profiles:** No daemon, database, or cache files—profiles are plain `0600` YAML files in `~/.ssh`, and `fleet profiles` scans them live.
+- **Fail-closed security posture:** Mandatory strict host-key checking (`known_hosts` or `SHA256:...` pinning), `0600` private-key validation, non-interpolated `SSH_ASKPASS` passphrases, strict command policies (`--policy`), and SHA-256 readback verification on `fleet copy`.
+- **Zero-index IaC discovery:** Inspect Terraform, Chef, Ansible, and CloudFormation repositories offline (or with `--live` provider hooks) to see which hosts are `declared`, `provisioned`, `ssh-ready`, or `bootstrap-required`.
 
-```bash
-mkdir -p ~/work/github
-cd ~/work/github
-git clone git@github.com:andreimerlescu/extra-ssh-bash.git
-```
+---
 
-1. Create your Terraform project:
-
-```bash
-mkdir -p ~/work/terraform/docker-cluster
-cd ~/work/terraform/docker-cluster
-```
-
-2. Create the `docker-cluster.tf` file:
+## Quickstart
 
 ```bash
-cp ~/work/github/extra-ssh-bash/terraform/docker-cluster/docker-cluster.tf ~/work/terraform/docker-cluster/docker-cluster.tf
-vi ~/work/terraform/docker-cluster/docker-cluster.tf
+fleet init perforce --user ops --key ~/.ssh/ops_ed25519 --hosts 10.0.1.10,10.0.1.11
+fleet trust @perforce
+fleet run @perforce "date -u"
 ```
 
-Within this file, you'll need to find the following and replace `__REPLACE__` with the digits of the project: 
+---
+
+## Examples
+
+### Zero-Index IaC Discovery
+
+Scan any infrastructure directory automatically, or target a specific provider:
 
 ```bash
-PROJECT_ID=2
-sed -i "s/PROJECT_ID/${PROJECT_ID}/gI" ~/work/terraform/docker-cluster/docker-cluster.tf
+fleet list ./infra
+fleet terraform list ./infra/tf --live
+fleet chef list ./chef-repo
+fleet ansible list ./ansible-prod
+fleet cloudformation list ./stacks/web --format table
 ```
 
-To change the URL of the GitLab API:
+### Bastion `ProxyJump` & SHA-256 Verified `fleet copy`
 
 ```bash
-API_URL="gitlab.mydomain.com"
-sed -i "s/gitlab\.com/$API_URL/gI" ~/work/terraform/docker-cluster/docker-cluster.tf
+# Run through a ProxyJump bastion with redacted stderr transport tracing
+fleet run @perforce --jump jump@203.0.113.10:2222 --verbose "uname -a"
+
+# Distribute a config file concurrently over SFTP with readback SHA-256 verification
+fleet copy @perforce ./app.conf /etc/app/app.conf --mode 0640
 ```
 
-To change the default name of the Terraform state, run (keep -tfstate suffix):
+### Policy Guardrails, Scripts, & JSONL Audit Logs
 
 ```bash
-TF_STATE_NAME=docker-cluster-tfstate
-sed -i "s/docker-cluster-tfstate/$TF_STATE_NAME/gI" ~/work/terraform/docker-cluster/docker-cluster.tf
+fleet run @perforce \
+  --policy deploy/policy.example.yaml \
+  --audit-log ~/.local/state/fleet-audit.jsonl \
+  --format json \
+  --script ./checks/audit.sh
 ```
 
-Now in your Terminal, lets create an SSH key to use: 
+---
+
+## Installation
+
+### Homebrew (macOS / Linux)
 
 ```bash
-! [[ -f "${HOME}/.ssh/docker-cluster-master.pem" ]] && ssh-keygen -t ed25519 -N '' -f "${HOME}/.ssh/docker-cluster-master" && mv ~/.ssh/docker-cluster-master ~/.ssh/docker-cluster-master.pem
+brew tap andreimerlescu/tap
+brew install --cask fleet
+fleet version
 ```
 
-Then, you'll need to replace the public key with something real...
+### Go Install (Go 1.26.12+)
 
 ```bash
-SSH_PUBKEY="$(cat ~/.ssh/docker-cluster-master.pub | sed 's/[&/\]/\\&/g')"
-sed -i "s/REPLACE_WITH_SSH_PUBLIC_KEY/$SSH_KEY/gI" ~/work/terraform/docker-cluster/docker-cluster.tf
+go install github.com/andreimerlescu/fleet/cmd/fleet@latest
 ```
 
-To change the AWS Region from `us-east-1d` to something like `us-west-2c`: 
+### Build from Source
 
 ```bash
-TERRAFORM_REGION="${AWS_REGION:-"${AWS_DEFAULT_REGION:-"us-east-1d"}"}"
-sed -i "s/us-east-1d/$TERRAFORM_REGION/gI" ~/work/terraform/docker-cluster/docker-cluster.tf
+git clone https://github.com/andreimerlescu/fleet.git
+cd fleet
+make build
+./bin/fleet version
 ```
 
-To change the EC2 instance size from `t3.nano` to `c6.xlarge`: 
+Requires host OpenSSH (`ssh`, `sftp`, `ssh-keyscan`) in `PATH`. Optional `--live` discovery invokes `terraform`, `knife`, or `aws` when installed.
+
+---
+
+## Documentation
+
+| Guide | Topic |
+| --- | --- |
+| [01 — Profiles & Host-Key Trust](docs/01-profiles-and-trust.md) | Stateless `~/.ssh/.fleet.<name>` profiles, `fleet init`, `fleet trust`, `--pin` |
+| [02 — Terraform Workspaces](docs/02-terraform-workspaces.md) | Offline `.tf`/`tfstate` discovery, `--live` outputs, post-apply workflow |
+| [03 — Chef Workspaces](docs/03-chef-workspaces.md) | `Policyfile.rb`/`nodes/*.json` parsing, `bootstrap-required`, `knife status` |
+| [04 — Ansible Inventories](docs/04-ansible-inventories.md) | INI/YAML inventories, `group_vars`/`host_vars`, `ProxyJump` extraction |
+| [05 — CloudFormation Stacks](docs/05-cloudformation-stacks.md) | `!Ref`/`!GetAtt`/`!Sub` templates, stack outputs, readiness progression |
+| [06 — Bastions & File Distribution](docs/06-bastion-and-file-distribution.md) | Multi-hop `ProxyJump` tunneling and SHA-256 verified concurrent `fleet copy` |
+| [07 — Compliance & Audit](docs/07-compliance-and-audit.md) | Fleet checks, `--script`, `--policy`, `--verbose` tracing, JSONL `--audit-log` |
+| [Architecture & DDD](docs/architecture.md) | Bounded contexts, concurrency ownership, system-binary offload |
+| [Security Posture](docs/security.md) | Threat model, `strictyaml` bounds, dual-profile container isolation |
+
+---
+
+## Verification
+
+`fleet` is verified with `-race` unit tests, shuffled repeat runs, benchmarks, fuzz targets (`strictyaml`, profiles, endpoints, command policies, CSV, Ansible inventories, SVG rendering), `cmd/docrefs` GoDoc verification, `govulncheck`, and a hardened dual-profile Docker Compose E2E suite.
 
 ```bash
-EC2_SIZE="c6.large"
-sed -i "s/t3\.nano/${EC2_SIZE//\./\\.}/gI" docker-cluster.tf
+make vet test-race test-shuffle test-bench test-fuzz docrefs-check
+make test-e2e
 ```
 
-To change the Operating System from `Ubuntu 24.04 LTS`, replace the AMI value: 
+![Fleet Verification & E2E Benchmark Report](docs/fleet-verification.svg)
 
-```bash
-EC2_AMI="ami-01ed6e3767aa5ab34" # Rocky-9-EC2-LVM-9.4-20240523.0.x86_64
-sed -i "s/ami-04a81a99f5ec58529/${EC2_AMI}/gI" docker-cluster.tf
-```
+---
 
-> **NOTE**: When changing the underlying operating system from something that uses `ufw` and `apt-get` to manage the system to `firewall-d` and `yum`, you may end up breaking downstream compatibility with the originally provided `user_data` of the [docker-cluster.tf](/terraform/docker-cluster/docker-cluster.tf) template. You were warned!
+## License
 
-To change the subnet that you want AWS EC2 to put your instance inside, run:
-
-```bash
-EC2_SUBNET="subnet-" # REPLACE WITH YOUR AWS SUBNET
-sed -i "s/subnet-REPLACEME/${EC2_SUBNET}/gI" ~/work/terraform/docker-cluster/docker-cluster.tf
-```
-
-To change the AWS Security Groups: 
-
-```bash
-GROUPS=(sg-1 sg-2 sg-3 sg-4 sg-5) # MAX 5 GROUPS PER EC2 INSTANCE PER AWS POLICY
-IDX=-1 && for group in "${GROUPS[@]}"; do sed -i "s/SG$((IDX++))-REPLACEME/${group}/gI" ~/work/terraform/docker-cluster/docker-cluster.tf; done
-```
-
-Once that's done, you'll need to create your infrastructure: 
-
-If you don't have the AWS CLI installed, you can do so easily: 
-
-```bash
-# Installing AWS CLI
-cd tmp; rm -rf awscli/*; rmdir awscli; mkdir -p awscli; cd awscli
-# Downloading Linux x86_64 Installer
-curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
-# Extract Downloaded File
-unzip awscliv2.zip
-# Install AWS CLI
-sudo ./aws/install
-echo "Installed AWS CLI at $(which aws): $(aws version)"
-```
-
-Once you have that configured, you'll need to get access to AWS: 
-
-```bash
-aws configure
-```
-
-Once configured, test your access:
-
-```bash
-aws sts get-caller-identity
-```
-
-If you're good to go, you should see your `arn` in the output. Press `q` to exit the output of the command.
-
-Next you'll need to initialize the Terraform project `docker-cluster` to create the `docker-cluster-tfstate` in GitLab on your account via the `--token <GitLab Access Token>`. Since the `docker-cluster.tf` script 
-
-```bash
-terraform -chdir="~/work/terraform/docker-cluster" init
-terraform -chdir="~/work/terraform/docker-cluster" plan
-terraform -chdir="~/work/terraform/docker-cluster" apply
-terraform -chdir="~/work/terraform/docker-cluster" output -json public_ips
-```
-
-Once your infrastructure is running (it'll take a few minutes for the user_data to initialize), you can begin using this project to interact with that cluster and concurrently execute bash commands on all of your terraform members.
-
-```bash
-go run . \
-    --api "https://gitlab.com/api/v4" \
-    --id 3 \
-    --token "$(cat "${HOME}/.secrets/docker-cluster-access-token")" \
-    --tfdir ~/work/terraform/docker-cluster \
-    --user ubuntu \
-    --key ~/.ssh/docker-cluster-master.pem \
-    --bash "docker ps" \
-    --json
-```
-
-Returns: 
-
-```json
-{
-  "66.77.88.99": {
-    "cmd": "ssh -i /home/andrei/.ssh/docker-cluster-master.pem -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o CheckHostIP=no ubuntu@66.77.88.99 docker ps",
-    "stdout": "CONTAINER ID   IMAGE     COMMAND   CREATED   STATUS    PORTS     NAMES\n",
-    "stderr": ""
-  },
-  "55.66.77.88": {
-    "cmd": "ssh -i /home/andrei/.ssh/docker-cluster-master.pem -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o CheckHostIP=no ubuntu@55.66.77.88 docker ps",
-    "stdout": "CONTAINER ID   IMAGE     COMMAND   CREATED   STATUS    PORTS     NAMES\n",
-    "stderr": ""
-  },
-  "44.55.66.77": {
-    "cmd": "ssh -i /home/andrei/.ssh/docker-cluster-master.pem -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o CheckHostIP=no ubuntu@44.55.66.77 docker ps",
-    "stdout": "CONTAINER ID   IMAGE     COMMAND   CREATED   STATUS    PORTS     NAMES\n",
-    "stderr": ""
-  }
-}
-```
-
-> **NOTE**: It is **NOT RECOMMENDED** to execute `--bash ""` commands that include functions like `yes` or `tail` or `watch` or any other blocking until-stopped running processes as this will result in unexpected behavior due to the concurrency nature of the runtime. 
-
-> **NOTE**: YOU **CANNOT USE `|` INSIDE `--bash ""`!
+Apache 2.0 — see [LICENSE](LICENSE).

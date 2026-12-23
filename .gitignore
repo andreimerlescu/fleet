@@ -1,6 +1,51 @@
-backups
+# Build & release outputs
+bin/
+dist/
+*.exe
+*.out
+coverage*.out
+coverage*.html
+
+# Secrets, credentials, and keys (never commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+id_rsa*
+id_ed25519*
+id_ecdsa*
+known_hosts
+known_hosts.*
+keys.txt
+secrets*
+credentials*
+.netrc
+
+# Terraform local state and variables
+*.tfstate
+*.tfstate.*
+*.tfvars
+.terraform/
+
+# Runtime logs and E2E ephemeral artifacts
+backups/
 *.log
-.DS_Store
-.idea
 logs/*
 !logs/.keep
+tests/.e2e-runtime/
+
+# OS & editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+AGENTS.md
+GEMINI.md
+CLAUDE.md
+GROK.md
+

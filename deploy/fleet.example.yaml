@@ -1,0 +1,37 @@
+# Example declarative fleet inventory for `fleet`.
+# Secrets (passwords, tokens, private keys) are NEVER placed in inventory files;
+# reference 0600 key files or use ssh-agent instead.
+name: production-docker-cluster
+
+defaults:
+  user: ubuntu
+  port: 22
+  key_file: ~/.ssh/fleet_ed25519
+  known_hosts_file: ~/.ssh/known_hosts
+
+hosts:
+  - id: docker-01
+    address: 192.0.2.11:22
+    groups:
+      - docker
+      - canary
+    tags:
+      env: production
+      az: us-east-1a
+
+  - id: docker-02
+    address: 192.0.2.12:22
+    groups:
+      - docker
+    tags:
+      env: production
+      az: us-east-1b
+
+  - id: docker-03
+    address: 192.0.2.13:2222
+    user: fleetop
+    groups:
+      - docker
+    tags:
+      env: production
+      az: us-east-1c

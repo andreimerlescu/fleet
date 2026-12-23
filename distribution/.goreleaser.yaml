@@ -1,0 +1,92 @@
+# GoReleaser v2 configuration for `fleet` (https://github.com/andreimerlescu/fleet).
+# Triggered strictly on manual workflow_dispatch via .github/workflows/release-homebrew.yml.
+version: 2
+
+project_name: fleet
+
+before:
+  hooks:
+    - go mod verify
+    - go vet ./...
+    - go test -race -count=1 ./...
+
+builds:
+  - id: fleet
+    main: ./cmd/fleet
+    binary: fleet
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X main.version={{.Version}}
+      - -X main.commit={{.ShortCommit}}
+      - -X main.date={{.Date}}
+    goos:
+      - darwin
+      - linux
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      - goos: windows
+        goarch: arm64
+
+archives:
+  - id: fleet-archive
+    ids:
+      - fleet
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
+      - CHANGELOG.md
+      - deploy/fleet.example.yaml
+      - deploy/policy.example.yaml
+
+checksum:
+  name_template: "checksums.txt"
+  algorithm: sha256
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+release:
+  github:
+    owner: andreimerlescu
+    name: fleet
+  draft: false
+  prerelease: auto
+
+homebrew_casks:
+  - name: fleet
+    ids:
+      - fleet-archive
+    binaries:
+      - fleet
+    repository:
+      owner: andreimerlescu
+      name: homebrew-tap
+      branch: main
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    directory: Casks
+    commit_author:
+      name: fleet-release-bot
+      email: noreply@users.noreply.github.com
+    commit_msg_template: "Brew cask update for {{ .ProjectName }} version {{ .Tag }}"
+    homepage: "https://github.com/andreimerlescu/fleet"
+    description: "Secure multi-host SSH fleet management and concurrent command execution CLI"
+    license: "Apache-2.0"

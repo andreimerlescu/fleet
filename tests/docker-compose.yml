@@ -1,0 +1,101 @@
+# Hardened dual-profile loopback SSH fleet for `fleet` end-to-end verification.
+# Profile A (minimal-cap): drops ALL capabilities except SETUID, SETGID,
+# SYS_CHROOT, AUDIT_WRITE (no DAC_OVERRIDE, no CHOWN) with read-only rootfs.
+# Profile B (zero-cap): runs as non-root fleetop with cap_drop: ALL, zero
+# cap_add, no-new-privileges:true, read_only: true, and only /tmp tmpfs.
+
+x-fleet-node: &fleet-node
+  build:
+    context: ..
+    dockerfile: tests/e2e.Dockerfile
+    target: minimal-cap
+  image: fleet-e2e-sshd:v0.0.1
+  read_only: true
+  cap_drop:
+    - ALL
+  cap_add:
+    - SETUID
+    - SETGID
+    - SYS_CHROOT
+    - AUDIT_WRITE
+  mem_limit: 64m
+  cpus: 0.25
+  pids_limit: 64
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=16m
+    - /run:rw,nosuid,size=8m
+    - /etc/ssh/host_keys:rw,nosuid,noexec,size=4m
+  volumes:
+    - "${FLEET_E2E_PUBKEY:?FLEET_E2E_PUBKEY must point to ephemeral public key}:/run/secrets/fleet_authorized_key.pub:ro"
+
+services:
+  fleet-node-1:
+    <<: *fleet-node
+    ports:
+      - "127.0.0.1:2201:2222"
+
+  fleet-node-2:
+    <<: *fleet-node
+    ports:
+      - "127.0.0.1:2202:2222"
+
+  fleet-node-3:
+    <<: *fleet-node
+    ports:
+      - "127.0.0.1:2203:2222"
+
+  fleet-node-4:
+    <<: *fleet-node
+    ports:
+      - "127.0.0.1:2204:2222"
+
+  fleet-node-5:
+    <<: *fleet-node
+    ports:
+      - "127.0.0.1:2205:2222"
+
+  fleet-node-6:
+    <<: *fleet-node
+    ports:
+      - "127.0.0.1:2206:2222"
+
+  fleet-node-7:
+    <<: *fleet-node
+    ports:
+      - "127.0.0.1:2207:2222"
+
+  fleet-node-8:
+    <<: *fleet-node
+    ports:
+      - "127.0.0.1:2208:2222"
+
+  fleet-bastion:
+    <<: *fleet-node
+    build:
+      context: ..
+      dockerfile: tests/e2e.Dockerfile
+      target: bastion
+    image: fleet-e2e-bastion:v0.0.1
+    ports:
+      - "127.0.0.1:2209:2222"
+
+  fleet-zerocap:
+    build:
+      context: ..
+      dockerfile: tests/e2e.Dockerfile
+      target: zero-cap
+    image: fleet-e2e-zerocap:v0.0.1
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    cpus: 0.25
+    pids_limit: 64
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    volumes:
+      - "${FLEET_E2E_PUBKEY:?FLEET_E2E_PUBKEY must point to ephemeral public key}:/run/secrets/fleet_authorized_key.pub:ro"
+    ports:
+      - "127.0.0.1:2210:2222"

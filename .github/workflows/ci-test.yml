@@ -1,0 +1,159 @@
+name: Manual Test Suite
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch name or commit SHA to checkout and test"
+        required: true
+        default: "master"
+        type: string
+      os:
+        description: "Operating system runner"
+        required: true
+        default: "ubuntu-latest"
+        type: choice
+        options:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
+      binary:
+        description: "Binary under cmd/ to build and test"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - fleet
+          - fleet-report
+          - docrefs
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ inputs.os }} / ${{ inputs.binary }})
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 25
+    env:
+      TARGET_BINARY: ${{ inputs.binary }}
+      TARGET_OS: ${{ inputs.os }}
+    steps:
+      - name: Checkout requested branch or commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify Go toolchain and modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go mod verify
+
+      - name: Validate selected cmd/ binary exists
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${TARGET_BINARY}" == "all" ]]; then
+            for dir in ./cmd/*; do
+              test -d "${dir}"
+            done
+            go build -trimpath ./cmd/...
+          else
+            if [[ ! "${TARGET_BINARY}" =~ ^[a-z0-9-]+$ ]] || [[ ! -d "./cmd/${TARGET_BINARY}" ]]; then
+              echo "Unsupported or missing cmd/ binary: ${TARGET_BINARY}" >&2
+              exit 2
+            fi
+            go build -trimpath "./cmd/${TARGET_BINARY}"
+          fi
+
+      - name: Run go vet and unit/race tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          go vet ./...
+          case "${TARGET_BINARY}" in
+            all)
+              TEST_PKGS="./..."
+              ;;
+            fleet)
+              TEST_PKGS="./cmd/fleet ./internal/app ./internal/execution ./internal/inventory ./internal/security ./internal/infra/... ./internal/reporting ./internal/strictyaml"
+              ;;
+            fleet-report)
+              TEST_PKGS="./cmd/fleet-report ./internal/reporting"
+              ;;
+            docrefs)
+              TEST_PKGS="./cmd/docrefs ./internal/docrefs"
+              ;;
+            *)
+              TEST_PKGS="./cmd/${TARGET_BINARY}"
+              ;;
+          esac
+          if [[ "${TARGET_OS}" == "windows-latest" ]]; then
+            echo "Skipping -race on windows-latest (CGO_ENABLED=0 / no MinGW gcc on default runner); running go test -count=1 ${TEST_PKGS}"
+            go test -count=1 ${TEST_PKGS}
+          else
+            go test -race -count=1 ${TEST_PKGS}
+          fi
+          go test -shuffle=on -count=2 ./...
+
+      - name: Run benchmarks and fuzz smoke tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -run '^$' -bench '.' -benchmem -benchtime=100ms ./internal/...
+          go test -run '^$' -fuzz '^FuzzParseYAML$' -fuzztime=5s ./internal/strictyaml
+          go test -run '^$' -fuzz '^FuzzProfileYAML$' -fuzztime=5s ./internal/inventory
+          go test -run '^$' -fuzz '^FuzzParseEndpoint$' -fuzztime=5s ./internal/inventory
+          go test -run '^$' -fuzz '^FuzzCommandPolicy$' -fuzztime=5s ./internal/security
+          go test -run '^$' -fuzz '^FuzzCSVSource$' -fuzztime=5s ./internal/infra/inventory
+          go test -run '^$' -fuzz '^FuzzAnsibleInventory$' -fuzztime=5s ./internal/infra/discovery
+          go test -run '^$' -fuzz '^FuzzRenderVerificationSVG$' -fuzztime=5s ./internal/reporting
+
+      - name: Verify GoDoc # Used By references
+        shell: bash
+        run: |
+          set -euo pipefail
+          go run ./cmd/docrefs check ./...
+
+      - name: Run govulncheck
+        shell: bash
+        run: |
+          set -euo pipefail
+          go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+
+      - name: Install GoReleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          install-only: true
+
+      - name: Validate GoReleaser configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          goreleaser check -f distribution/.goreleaser.yaml
+
+      - name: Run hardened Docker E2E fleet suite (Linux)
+        if: runner.os == 'Linux' && (inputs.binary == 'all' || inputs.binary == 'fleet')
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tests/scripts/run-e2e.sh
+
+      - name: Upload verification SVG artifact
+        if: runner.os == 'Linux' && (inputs.binary == 'all' || inputs.binary == 'fleet')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fleet-verification-svg
+          path: docs/fleet-verification.svg
+          if-no-files-found: error
